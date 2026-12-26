@@ -8,11 +8,13 @@
 package netguard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"syscall"
+	"time"
 )
 
 // ErrBlocked is returned when a connection to a refused address is tried.
@@ -61,6 +63,30 @@ func Control(allowLoopback bool) func(network, address string, c syscall.RawConn
 		}
 		return nil
 	}
+}
+
+// IsLocal reports whether host (without port) is this machine: a loopback
+// address, "localhost", or a name that resolves to a loopback address, such
+// as the machine's own host name on Debian (127.0.1.1).
+func IsLocal(host string) bool {
+	if IsLoopbackHost(host) {
+		return true
+	}
+	if _, err := netip.ParseAddr(host); err == nil || host == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if a.Unmap().IsLoopback() {
+			return true
+		}
+	}
+	return false
 }
 
 // IsLoopbackHost reports whether host (without port) names this machine.

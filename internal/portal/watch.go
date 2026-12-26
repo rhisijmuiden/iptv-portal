@@ -549,7 +549,7 @@ func (s *streamTokens) open(token string) (streamToken, error) {
 func (s *streamTokens) address(user int64, target string, auth url.Values) string {
 	t := streamToken{User: user, Target: target}
 	if u, err := url.Parse(target); err == nil {
-		t.Local = netguard.IsLoopbackHost(u.Hostname())
+		t.Local = netguard.IsLocal(u.Hostname())
 		if len(auth) > 0 {
 			t.Auth, t.Host = auth, u.Host
 		}
@@ -569,6 +569,8 @@ func newStreamClient(allowLoopback bool) *http.Client {
 		Control: netguard.Control(allowLoopback)}).DialContext
 	tr.TLSHandshakeTimeout = 10 * time.Second
 	tr.ResponseHeaderTimeout = 20 * time.Second
+	// Through a proxy the guard would only see the proxy's address.
+	tr.Proxy = nil
 	return &http.Client{Transport: tr}
 }
 

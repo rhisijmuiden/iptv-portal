@@ -180,6 +180,14 @@ func (h *Handler) stalkerAPI(w http.ResponseWriter, r *http.Request) {
 		stalkerJSON(w, map[string]any{"error": "too many failed logins, try again later"})
 		return
 	}
+	mac := stalkerMAC(r)
+	// Logging in with a username and password links a new box; it needs
+	// the password, so the limit on unknown MAC addresses below does not
+	// apply and cannot be used to keep new boxes out.
+	if typ == "stb" && action == "do_auth" {
+		h.stalkerLogin(w, r, mac)
+		return
+	}
 	// Once too many unknown MAC addresses came in, addresses that sent one
 	// recently get no more answers, not even for a MAC that does exist:
 	// otherwise a lucky guess would still get through. Registered boxes
@@ -187,11 +195,6 @@ func (h *Handler) stalkerAPI(w http.ResponseWriter, r *http.Request) {
 	if !h.macLimiter.Allow(macLimiterKey) && h.authLimiter.Failed(ip) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		stalkerJSON(w, map[string]any{"error": "too many failed logins, try again later"})
-		return
-	}
-	mac := stalkerMAC(r)
-	if typ == "stb" && action == "do_auth" {
-		h.stalkerLogin(w, r, mac)
 		return
 	}
 	dev, u, err := h.store.AuthenticateDevice(r.Context(), mac)

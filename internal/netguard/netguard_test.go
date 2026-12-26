@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 )
@@ -60,6 +61,17 @@ func TestIsLoopbackHost(t *testing.T) {
 	for h, want := range map[string]bool{"localhost": true, "127.0.0.2": true, "::1": true, "192.168.1.1": false, "tv.example.com": false} {
 		if got := IsLoopbackHost(h); got != want {
 			t.Errorf("IsLoopbackHost(%q) = %v", h, got)
+		}
+	}
+}
+
+func TestIsLocal(t *testing.T) {
+	if !IsLocal("localhost") || !IsLocal("127.0.1.1") || IsLocal("192.0.2.1") || IsLocal("") {
+		t.Error("IsLocal literals")
+	}
+	if h, err := os.Hostname(); err == nil {
+		if addrs, err := net.LookupIP(h); err == nil && len(addrs) > 0 && addrs[0].IsLoopback() && !IsLocal(h) {
+			t.Errorf("own host name %s not local", h)
 		}
 	}
 }
