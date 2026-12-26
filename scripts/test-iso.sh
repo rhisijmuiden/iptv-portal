@@ -6,9 +6,10 @@
 #       installs from the ISO (answering the disk question on the kernel
 #       command line), boots the new system and checks the service, the
 #       console logins and the one-time passwords
-#   scripts/test-iso.sh confirm iptv-portal-debian-13-amd64.iso
-#       starts the default install and checks that it stops to ask before
-#       anything is written to the disk
+#   sudo scripts/test-iso.sh confirm iptv-portal-debian-13-amd64.iso
+#       starts the default install on a disk with an LVM volume group (as on
+#       a Proxmox host) and checks that it stops to ask before that is
+#       removed (needs root and lvm2 to prepare the disk)
 #
 # The installer runs on the serial console (console=ttyS0), so its screens
 # end up in the log; the boot menu itself is skipped (-kernel/-initrd with
@@ -62,7 +63,23 @@ xorriso -osirrox on -indev "$ISO" \
   -extract /install.amd/vmlinuz "${WORK}/vmlinuz" \
   -extract /install.amd/initrd.gz "${WORK}/initrd.gz" >/dev/null 2>&1 ||
   fail "the ISO has no /install.amd/vmlinuz and initrd.gz"
-qemu-img create -q -f qcow2 "${WORK}/disk.qcow2" 8G
+disk_format=qcow2
+if [[ "$MODE" == confirm ]]; then
+  # A disk holding an LVM volume group, like a Proxmox host's.
+  disk_format=raw
+  truncate -s 8G "${WORK}/disk.img"
+  loop="$(losetup --find --show "${WORK}/disk.img")"
+  vg="testvg$$"
+  # Created inactive (-an -Zn), so the volume group never shows up on the
+  # host itself.
+  pvcreate -q "$loop"
+  vgcreate -q "$vg" "$loop"
+  lvcreate -q -y -an -Zn -L 1G -n data "$vg" >/dev/null 2>&1 || echo "warning: no logical volume, only a volume group" >&2
+  vgexport -q "$vg" >/dev/null 2>&1 || true
+  losetup -d "$loop"
+else
+  qemu-img create -q -f qcow2 "${WORK}/disk.img" 8G
+fi
 
 serial_console="console=ttyS0,115200n8"
 default_args="auto=true priority=critical preseed/file=/cdrom/iptv-portal/auto.cfg"
@@ -71,7 +88,7 @@ installer() {
   local log="$1" append="$2"
   qemu-system-x86_64 "${accel[@]}" -m 2048 -smp 2 -no-reboot \
     -display none -monitor none -serial "file:${log}" \
-    -cdrom "$ISO" -drive "file=${WORK}/disk.qcow2,if=virtio,format=qcow2" \
+    -cdrom "$ISO" -drive "file=${WORK}/disk.img,if=virtio,format=${disk_format}" \
     -nic user,model=virtio-net-pci \
     -kernel "${WORK}/vmlinuz" -initrd "${WORK}/initrd.gz" -append "$append" &
   QEMU_PID=$!
@@ -79,19 +96,20 @@ installer() {
 
 if [[ "$MODE" == confirm ]]; then
   log="${LOG_DIR}/confirm.log"
-  echo "==> Starting the default install, expecting the disk question"
+  question="Remove existing logical volume data"
+  echo "==> Starting the default install on a disk with LVM, expecting: ${question}?"
   installer "$log" "${default_args} ${serial_console} --- ${serial_console}"
   for _ in $(seq 180); do
-    has "$log" "Write the changes to disks" && break
+    has "$log" "$question|Write the changes to disks" && break
     kill -0 "$QEMU_PID" 2>/dev/null || fail "the installer stopped before asking about the disk"
     sleep 5
   done
-  has "$log" "Write the changes to disks" || fail "the installer did not ask before writing to the disk"
+  has "$log" "$question" || fail "the installer did not ask before removing the LVM volume group"
   # Nothing else may have been asked before it.
   if has "$log" "Choose a language|Select your location|Keymap to use|Hostname:|Root password|Full name for the new user"; then
     fail "the installer asked a question that should have been answered"
   fi
-  echo "PASS: confirm (the installer stops at 'Write the changes to disks?')"
+  echo "PASS: confirm (the installer stops at '${question}?')"
   exit 0
 fi
 
@@ -118,7 +136,7 @@ blog="${LOG_DIR}/boot.log"
 echo "==> Booting the installed system"
 qemu-system-x86_64 "${accel[@]}" -m 1024 -smp 2 \
   -display none -monitor none -serial "file:${blog}" \
-  -drive "file=${WORK}/disk.qcow2,if=virtio,format=qcow2" \
+  -drive "file=${WORK}/disk.img,if=virtio,format=qcow2" \
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18080-:8080,hostfwd=tcp:127.0.0.1:18081-:80,hostfwd=tcp:127.0.0.1:10022-:22 &
 QEMU_PID=$!
 
@@ -136,12 +154,17 @@ for _ in $(seq 30); do
   sleep 2
 done
 banner="$(plain "$blog" | sed -n '/^IPTV Portal$/,/login:/p')"
-echo "$banner"
 grep -qE "Admin panel: +http://10\.0\.2\.15:8080/" <<<"$banner" || fail "the console does not show the admin panel address"
 portal_password="$(sed -n '/^IPTV Portal$/,/^$/s/.*One-time password:  *//p' <<<"$banner" | head -n1)"
 os_password="$(sed -n '/^Console and SSH login/,/^$/s/.*One-time password:  *//p' <<<"$banner" | head -n1)"
 [[ -n "$portal_password" ]] || fail "the console does not show the IPTV Portal one-time password"
 [[ -n "$os_password" ]] || fail "the console does not show the system one-time password"
+# Throwaway passwords of a test VM, but keep them out of the CI log anyway.
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+  echo "::add-mask::${portal_password}"
+  echo "::add-mask::${os_password}"
+fi
+echo "$banner"
 grep -qE "Username: +iptv$" <<<"$banner" || fail "the console does not show the system username"
 
 echo "==> Logging in to the admin panel with the one-time password"

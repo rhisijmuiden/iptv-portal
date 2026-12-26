@@ -43,6 +43,10 @@ verify_sums() {
   # Only a good signature made by exactly this key counts.
   local status
   status="$(gpg --batch --status-fd 1 --verify "${WORK}/SHA512SUMS.sign" "${WORK}/SHA512SUMS" 2>/dev/null || true)"
+  if grep -qE "^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|ERRSIG|BADSIG|KEYREVOKED)" <<<"$status"; then
+    echo "the signature of SHA512SUMS is bad, or its key is revoked or expired" >&2
+    exit 1
+  fi
   grep -q "^\[GNUPG:\] VALIDSIG ${CD_KEY} " <<<"$status" ||
     { echo "SHA512SUMS is not signed by the Debian CD signing key" >&2; exit 1; }
 }

@@ -50,8 +50,8 @@ jobs:
         run: sudo scripts/test-ct-template.sh bare dist/debian-13-base.tar.zst dist/iptv-portal_linux_amd64.tar.gz
 
   # Builds the appliance ISO and tests it in QEMU: a full install that ends
-  # with both one-time logins working, and a default install that must stop
-  # at the disk question.
+  # with both one-time logins working, and a default install on a disk with
+  # LVM that must stop before removing it.
   iso:
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -75,7 +75,7 @@ jobs:
       - name: Install QEMU and xorriso
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends xorriso qemu-system-x86 qemu-utils sshpass
+          sudo apt-get install -y -qq --no-install-recommends xorriso qemu-system-x86 qemu-utils sshpass lvm2
           # Lets QEMU use KVM as the runner user.
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
           sudo udevadm control --reload-rules
@@ -83,7 +83,7 @@ jobs:
       - name: Build the appliance ISO
         run: scripts/build-iso.sh dist/iptv-portal_linux_amd64.tar.gz dist/iptv-portal-debian-13-amd64.iso
       - name: Test the ISO (${{ matrix.mode }})
-        run: LOG_DIR=iso-logs scripts/test-iso.sh ${{ matrix.mode }} dist/iptv-portal-debian-13-amd64.iso
+        run: sudo LOG_DIR=iso-logs scripts/test-iso.sh ${{ matrix.mode }} dist/iptv-portal-debian-13-amd64.iso
       - name: Keep the serial logs
         if: failure()
         uses: actions/upload-artifact@v4

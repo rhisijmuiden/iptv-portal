@@ -5,6 +5,10 @@ set -e
 SRC=/cdrom/iptv-portal
 LOG=/target/var/log/iptv-portal-appliance.log
 
+trap 'rm -f /target/tmp/install.sh /target/tmp/appliance-setup.sh /target/tmp/iptv-portal.tar.gz' EXIT
+# The log of the install is for root only.
+: >>"$LOG"
+chmod 0600 "$LOG"
 cp "$SRC/install.sh" "$SRC/appliance-setup.sh" /target/tmp/
 cp "$SRC/iptv-portal_linux_amd64.tar.gz" /target/tmp/iptv-portal.tar.gz
 {
@@ -13,4 +17,3 @@ cp "$SRC/iptv-portal_linux_amd64.tar.gz" /target/tmp/iptv-portal.tar.gz
   echo "== appliance-setup.sh"
   in-target bash /tmp/appliance-setup.sh
 } >>"$LOG" 2>&1
-rm -f /target/tmp/install.sh /target/tmp/appliance-setup.sh /target/tmp/iptv-portal.tar.gz

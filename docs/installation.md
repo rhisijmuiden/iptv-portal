@@ -23,7 +23,7 @@ Check it against `checksums.txt` of the same release (`sha256sum -c --ignore-mis
 
 The boot menu offers:
 
-- **Install IPTV Portal appliance** (default): installs on the first disk without questions, except one: *Write the changes to disks?* Answer *Yes* to erase that disk. The installer needs a network with DHCP; it installs the newest Debian packages and security updates during the install.
+- **Install IPTV Portal appliance** (default): installs on the first disk without questions, except one: *Write the changes to disks?* Answer *Yes* to erase that disk. When that disk holds LVM or software RAID (a Proxmox host, for example), the installer first asks whether to remove it; that question acts right away, so answer *No* when you are on the wrong machine. The installer needs a network with DHCP; it installs the newest Debian packages and security updates during the install.
 - **Advanced install**: the same appliance, but you choose the disk and the partitioning (for example LVM or encryption), and you can set the network up by hand when there is no DHCP.
 - **Rescue mode**: Debian's rescue system, to repair an installed system.
 
@@ -43,6 +43,8 @@ Console and SSH login (sudo)
 ```
 
 Both passwords are random and made on that machine. Each disappears from the console once it has been changed. The system account `iptv` has `sudo`; root has no password and cannot log in directly. SSH is on (port 22).
+
+When the portal can be reached from the internet, use an SSH key instead of the password: add your key with `ssh-copy-id iptv@<address>`, then set `PasswordAuthentication no` in `/etc/ssh/sshd_config.d/local.conf` and run `sudo systemctl restart ssh`.
 
 What the appliance is:
 
