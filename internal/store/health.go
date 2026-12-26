@@ -94,6 +94,7 @@ func (s *Store) SaveHealthSettings(ctx context.Context, hs HealthSettings) error
 	if err := hs.Validate(); err != nil {
 		return err
 	}
+	defer s.settings.forget()
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		suggest := 0
 		if hs.Suggest {

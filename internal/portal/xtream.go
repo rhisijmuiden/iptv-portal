@@ -261,7 +261,11 @@ func (h *Handler) playerChannels(ctx context.Context, u store.User) ([]playerEnt
 	if err != nil {
 		return nil, err
 	}
-	var out []playerEntry
+	n := len(v.Channels)
+	if prefs.FavouritesGroup {
+		n += len(v.Favourites)
+	}
+	out := make([]playerEntry, 0, n)
 	if prefs.FavouritesGroup {
 		for _, c := range v.Favourites {
 			out = append(out, playerEntry{Channel: c, favourite: true})
@@ -290,13 +294,14 @@ func (h *Handler) liveCategories(w http.ResponseWriter, r *http.Request, u store
 	}
 	out := []map[string]any{}
 	seen := map[string]bool{}
+	favourites := favouritesName(st)
 	for _, c := range chs {
 		id := c.categoryID()
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		out = append(out, map[string]any{"category_id": id, "category_name": c.categoryName(st.RadioLabel, favouritesName(st)), "parent_id": 0})
+		out = append(out, map[string]any{"category_id": id, "category_name": c.categoryName(st.RadioLabel, favourites), "parent_id": 0})
 	}
 	writeJSON(w, out)
 }
@@ -314,29 +319,48 @@ func (h *Handler) liveStreams(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	base := web.BaseURL(st.PublicURL, r)
 	want := r.FormValue("category_id")
-	out := []map[string]any{}
+	out := make([]liveStream, 0, len(chs))
 	for i, c := range chs {
-		if want != "" && want != c.categoryID() {
+		catID := c.categoryID()
+		if want != "" && want != catID {
 			continue
 		}
-		cat, _ := strconv.ParseInt(c.categoryID(), 10, 64)
-		out = append(out, map[string]any{
-			"num":                 i + 1,
-			"name":                c.Name,
-			"stream_type":         streamType(c.Channel),
-			"stream_id":           c.ID,
-			"stream_icon":         logoURL(base, c.Channel),
-			"epg_channel_id":      nullable(epgID(c.Channel)),
-			"added":               "0",
-			"category_id":         c.categoryID(),
-			"category_ids":        []int64{cat},
-			"custom_sid":          "",
-			"tv_archive":          0,
-			"direct_source":       "",
-			"tv_archive_duration": 0,
+		cat, _ := strconv.ParseInt(catID, 10, 64)
+		var epg *string
+		if id := epgID(c.Channel); id != "" {
+			epg = &id
+		}
+		out = append(out, liveStream{
+			Num:          i + 1,
+			Name:         c.Name,
+			StreamType:   streamType(c.Channel),
+			StreamID:     c.ID,
+			StreamIcon:   logoURL(base, c.Channel),
+			EPGChannelID: epg,
+			Added:        "0",
+			CategoryID:   catID,
+			CategoryIDs:  []int64{cat},
 		})
 	}
 	writeJSON(w, out)
+}
+
+// liveStream is an entry of get_live_streams. The fields are in
+// alphabetical order, the order the keys had when this was a map.
+type liveStream struct {
+	Added             string  `json:"added"`
+	CategoryID        string  `json:"category_id"`
+	CategoryIDs       []int64 `json:"category_ids"`
+	CustomSID         string  `json:"custom_sid"`
+	DirectSource      string  `json:"direct_source"`
+	EPGChannelID      *string `json:"epg_channel_id"`
+	Name              string  `json:"name"`
+	Num               int     `json:"num"`
+	StreamIcon        string  `json:"stream_icon"`
+	StreamID          int64   `json:"stream_id"`
+	StreamType        string  `json:"stream_type"`
+	TVArchive         int     `json:"tv_archive"`
+	TVArchiveDuration int     `json:"tv_archive_duration"`
 }
 
 func nullable(s string) any {
@@ -482,9 +506,9 @@ func (h *Handler) tryOpen(r *http.Request, u store.User, channelID int64, title,
 
 // ---- get.php / xmltv.php ----
 
-func m3uAttr(s string) string {
-	return strings.NewReplacer(`"`, `'`, "\n", " ", "\r", " ").Replace(s)
-}
+var m3uAttrReplacer = strings.NewReplacer(`"`, `'`, "\n", " ", "\r", " ")
+
+func m3uAttr(s string) string { return m3uAttrReplacer.Replace(s) }
 
 // m3uGroup is the group-title of a channel; uncategorised TV channels keep
 // an empty group as before.
@@ -522,7 +546,12 @@ func (h *Handler) getPlaylist(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="playlist.m3u"`)
 	w.Header().Set("Cache-Control", "no-store")
-	bw := bufio.NewWriter(w)
+	bw := bufio.NewWriterSize(w, 64<<10)
+	favourites := favouritesName(st)
+	// The part of every stream address before the channel id.
+	live := base + "/live/" + url.PathEscape(username) + "/" + url.PathEscape(password) + "/"
+	suffix := "." + ext + "\n"
+	var num []byte
 	epgURL := base + "/xmltv.php?" + creds
 	bw.WriteString(`#EXTM3U url-tvg="` + epgURL + `" x-tvg-url="` + epgURL + "\"\n")
 	for _, c := range chs {
@@ -534,12 +563,14 @@ func (h *Handler) getPlaylist(w http.ResponseWriter, r *http.Request) {
 				radio = ` radio="true"`
 			}
 			bw.WriteString(`#EXTINF:-1 tvg-id="` + m3uAttr(epgID(c.Channel)) + `" tvg-name="` + m3uAttr(c.Name) +
-				`" tvg-logo="` + m3uAttr(logoURL(base, c.Channel)) + `" group-title="` + m3uAttr(m3uGroup(c, st.RadioLabel, favouritesName(st))) + `"` + radio + `,` + m3uAttr(c.Name) + "\n")
+				`" tvg-logo="` + m3uAttr(logoURL(base, c.Channel)) + `" group-title="` + m3uAttr(m3uGroup(c, st.RadioLabel, favourites)) + `"` + radio + `,` + m3uAttr(c.Name) + "\n")
 		} else {
 			bw.WriteString("#EXTINF:-1," + m3uAttr(c.Name) + "\n")
 		}
-		bw.WriteString(base + "/live/" + url.PathEscape(username) + "/" + url.PathEscape(password) + "/" +
-			strconv.FormatInt(c.ID, 10) + "." + ext + "\n")
+		bw.WriteString(live)
+		num = strconv.AppendInt(num[:0], c.ID, 10)
+		bw.Write(num)
+		bw.WriteString(suffix)
 	}
 	bw.Flush()
 }

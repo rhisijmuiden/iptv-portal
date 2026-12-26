@@ -72,7 +72,7 @@ func (s *Store) UserSession(ctx context.Context, token string) (UserSession, err
 	sess := UserSession{Token: token}
 	var id int64
 	var pin sql.NullTime
-	err := s.db.QueryRowContext(ctx, `SELECT csrf, user_id, pin_until FROM user_sessions WHERE token = ? AND expires_at > ?`,
+	err := s.queryRow(ctx, `SELECT csrf, user_id, pin_until FROM user_sessions WHERE token = ? AND expires_at > ?`,
 		token, time.Now().UTC()).Scan(&sess.CSRF, &id, &pin)
 	if pin.Valid {
 		t := pin.Time

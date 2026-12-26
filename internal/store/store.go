@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -23,6 +24,10 @@ type Store struct {
 	db        *sql.DB
 	authCache authCache
 	dir       string
+	// settings and players cache what the portal reads on every request.
+	settings settingsCache
+	players  playerCache
+	stmts    stmts
 }
 
 // Open opens (and creates when needed) the database in dataDir and applies
@@ -35,7 +40,10 @@ func Open(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	dsn := "file:" + filepath.Join(dataDir, dbFile) +
-		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_time_format=sqlite"
+		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)" +
+		// NORMAL is safe with WAL (no corruption on power loss) and saves a
+		// disk sync on every write; temp tables and sorts stay in memory.
+		"&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_time_format=sqlite"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -52,7 +60,10 @@ func Open(dataDir string) (*Store, error) {
 }
 
 // Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.stmts.close()
+	return s.db.Close()
+}
 
 // migrations are applied in order; the index+1 is the schema version.
 var migrations = []string{
@@ -310,6 +321,37 @@ var migrations = []string{
 		PRIMARY KEY (user_id, kind, name)
 	);
 	ALTER TABLE user_sessions ADD COLUMN pin_until DATETIME;`,
+
+	// A counter that triggers raise on every change to what players get,
+	// so the channel lists of players can be cached until it changes, and
+	// indexes for lookups that scanned whole tables.
+	playerVersionMigration(),
+}
+
+// playerTables are the tables that decide which channels a player gets
+// and in which order.
+var playerTables = []string{"channels", "categories", "packages", "package_categories", "user_packages",
+	"user_preferences", "user_favourites", "user_categories", "user_locked_media"}
+
+func playerVersionMigration() string {
+	var b strings.Builder
+	b.WriteString(`CREATE TABLE player_version (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		n  INTEGER NOT NULL
+	);
+	INSERT INTO player_version(id, n) VALUES(1, 0);
+	-- MAG boxes are looked up by MAC on every request; deleting a channel
+	-- looks up the favourites that point at it.
+	CREATE INDEX user_devices_mac ON user_devices(mac);
+	CREATE INDEX user_favourites_channel ON user_favourites(channel_id);
+`)
+	for _, t := range playerTables {
+		for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+			fmt.Fprintf(&b, "CREATE TRIGGER player_version_%s_%s AFTER %s ON %s BEGIN UPDATE player_version SET n = n + 1; END;\n",
+				t, strings.ToLower(op), op, t)
+		}
+	}
+	return b.String()
 }
 
 // afterMigration runs Go code in the transaction of a migration, keyed by

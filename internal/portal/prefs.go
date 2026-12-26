@@ -18,17 +18,10 @@ import (
 // favouritesCategory is the Xtream category id of the Favourites group.
 const favouritesCategory = 999999998
 
-// playerView returns the user's channels as their player gets them.
+// playerView returns the user's channels as their player gets them. The
+// result is cached and shared: callers must not change it.
 func (h *Handler) playerView(ctx context.Context, u store.User) (store.PlayerView, store.Preferences, error) {
-	chs, err := h.store.UserChannels(ctx, u.ID)
-	if err != nil {
-		return store.PlayerView{}, store.Preferences{}, err
-	}
-	prefs, err := h.store.Preferences(ctx, u.ID)
-	if err != nil {
-		return store.PlayerView{}, prefs, err
-	}
-	return prefs.Apply(chs, time.Now()), prefs, nil
+	return h.store.PlayerView(ctx, u.ID, time.Now())
 }
 
 // vodGate decides which On Demand titles a user's player gets.

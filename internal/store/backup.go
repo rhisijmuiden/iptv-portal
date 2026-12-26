@@ -154,6 +154,7 @@ func (s *Store) Value(ctx context.Context, key string) (string, error) {
 
 // SetValue stores a setting read with Value.
 func (s *Store) SetValue(ctx context.Context, key, value string) error {
+	defer s.settings.forget()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err

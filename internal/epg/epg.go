@@ -337,10 +337,14 @@ func ParseTime(s string) (time.Time, error) {
 // Programmes returns the programmes of a channel between from and until.
 func (g *Guide) Programmes(channel string, from, until time.Time) []Programme {
 	g.mu.RLock()
-	defer g.mu.RUnlock()
+	ps := g.progs[channel]
+	g.mu.RUnlock()
 	var out []Programme
-	for _, p := range g.progs[channel] {
-		if p.Stop.After(from) && p.Start.Before(until) {
+	for _, p := range ps {
+		if !p.Start.Before(until) {
+			break // sorted by start: the rest starts later still
+		}
+		if p.Stop.After(from) {
 			out = append(out, p)
 		}
 	}
@@ -366,11 +370,19 @@ type Channel struct {
 
 // WriteXMLTV writes a guide containing only the given channels.
 func (g *Guide) WriteXMLTV(w io.Writer, channels []Channel) error {
-	bw := bufio.NewWriter(w)
-	bw.WriteString(xml.Header)
-	bw.WriteString(`<tv generator-info-name="IPTV Portal">` + "\n")
-	seen := map[string]bool{}
-	var ids []string
+	// set replaces the map and never changes the slices in it, so the
+	// lock is only needed to take the current map: a slow client does not
+	// hold up a refresh.
+	g.mu.RLock()
+	progs := g.progs
+	g.mu.RUnlock()
+
+	bw := bufio.NewWriterSize(w, 64<<10)
+	buf := make([]byte, 0, 1024)
+	buf = append(buf, xml.Header...)
+	buf = append(buf, `<tv generator-info-name="IPTV Portal">`+"\n"...)
+	seen := make(map[string]bool, len(channels))
+	ids := make([]string, 0, len(channels))
 	fallback := map[string][]Programme{}
 	for _, c := range channels {
 		if c.ID == "" || seen[c.ID] {
@@ -378,41 +390,118 @@ func (g *Guide) WriteXMLTV(w io.Writer, channels []Channel) error {
 		}
 		seen[c.ID] = true
 		ids = append(ids, c.ID)
-		fallback[c.ID] = c.Programmes
-		bw.WriteString(`<channel id="` + esc(c.ID) + `"><display-name>` + esc(c.Name) + `</display-name>`)
-		if c.Logo != "" {
-			bw.WriteString(`<icon src="` + esc(c.Logo) + `"/>`)
+		if len(c.Programmes) > 0 {
+			fallback[c.ID] = c.Programmes
 		}
-		bw.WriteString("</channel>\n")
+		buf = append(buf, `<channel id="`...)
+		buf = appendEscaped(buf, c.ID)
+		buf = append(buf, `"><display-name>`...)
+		buf = appendEscaped(buf, c.Name)
+		buf = append(buf, `</display-name>`...)
+		if c.Logo != "" {
+			buf = append(buf, `<icon src="`...)
+			buf = appendEscaped(buf, c.Logo)
+			buf = append(buf, `"/>`...)
+		}
+		buf = append(buf, "</channel>\n"...)
+		buf = flush(bw, buf)
 	}
-	g.mu.RLock()
 	for _, id := range ids {
-		ps := g.progs[id]
+		ps := progs[id]
 		if len(ps) == 0 {
 			ps = fallback[id]
 		}
 		for _, p := range ps {
-			writeProgramme(bw, p)
+			buf = appendProgramme(buf, p)
+			buf = flush(bw, buf)
 		}
 	}
-	g.mu.RUnlock()
-	bw.WriteString("</tv>\n")
+	buf = append(buf, "</tv>\n"...)
+	bw.Write(buf)
 	return bw.Flush()
 }
 
-func writeProgramme(bw *bufio.Writer, p Programme) {
-	bw.WriteString(`<programme start="` + p.Start.Format(xmltvLayout) + `" stop="` + p.Stop.Format(xmltvLayout) +
-		`" channel="` + esc(p.Channel) + `"><title>` + esc(p.Title) + `</title>`)
-	if p.Desc != "" {
-		bw.WriteString(`<desc>` + esc(p.Desc) + `</desc>`)
+// flush writes buf to bw once it has grown, and returns it emptied.
+func flush(bw *bufio.Writer, buf []byte) []byte {
+	if len(buf) < 512 {
+		return buf
 	}
-	bw.WriteString("</programme>\n")
+	bw.Write(buf)
+	return buf[:0]
 }
 
-func esc(s string) string {
-	var b strings.Builder
-	xml.EscapeText(&b, []byte(s))
-	return b.String()
+func appendProgramme(buf []byte, p Programme) []byte {
+	buf = append(buf, `<programme start="`...)
+	buf = p.Start.AppendFormat(buf, xmltvLayout)
+	buf = append(buf, `" stop="`...)
+	buf = p.Stop.AppendFormat(buf, xmltvLayout)
+	buf = append(buf, `" channel="`...)
+	buf = appendEscaped(buf, p.Channel)
+	buf = append(buf, `"><title>`...)
+	buf = appendEscaped(buf, p.Title)
+	buf = append(buf, `</title>`...)
+	if p.Desc != "" {
+		buf = append(buf, `<desc>`...)
+		buf = appendEscaped(buf, p.Desc)
+		buf = append(buf, `</desc>`...)
+	}
+	return append(buf, "</programme>\n"...)
+}
+
+// appendEscaped appends s escaped exactly like xml.EscapeText does, without
+// its allocations.
+func appendEscaped(buf []byte, s string) []byte {
+	last := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		var esc string
+		width := 1
+		switch {
+		case c == '"':
+			esc = "&#34;"
+		case c == '\'':
+			esc = "&#39;"
+		case c == '&':
+			esc = "&amp;"
+		case c == '<':
+			esc = "&lt;"
+		case c == '>':
+			esc = "&gt;"
+		case c == '\t':
+			esc = "&#x9;"
+		case c == '\n':
+			esc = "&#xA;"
+		case c == '\r':
+			esc = "&#xD;"
+		case c < 0x20:
+			esc = "\uFFFD"
+		case c < utf8.RuneSelf:
+			i++
+			continue
+		default:
+			var r rune
+			r, width = utf8.DecodeRuneInString(s[i:])
+			if (r != utf8.RuneError || width != 1) && inCharacterRange(r) {
+				i += width
+				continue
+			}
+			esc = "\uFFFD"
+		}
+		buf = append(buf, s[last:i]...)
+		buf = append(buf, esc...)
+		i += width
+		last = i
+	}
+	return append(buf, s[last:]...)
+}
+
+// inCharacterRange is the Char production of the XML specification, as
+// encoding/xml checks it.
+func inCharacterRange(r rune) bool {
+	return r == 0x09 || r == 0x0A || r == 0x0D ||
+		r >= 0x20 && r <= 0xD7FF ||
+		r >= 0xE000 && r <= 0xFFFD ||
+		r >= 0x10000 && r <= 0x10FFFF
 }
 
 // save writes the whole guide to the cache file.

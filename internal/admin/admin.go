@@ -703,7 +703,7 @@ type dashboardData struct {
 }
 
 func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request, sess store.Session) {
-	chs, err := h.store.Channels(r.Context(), store.ChannelFilter{})
+	counts, err := h.store.CountChannels(r.Context())
 	if err != nil {
 		h.serverError(w, err)
 		return
@@ -723,22 +723,12 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request, sess store.S
 		h.serverError(w, err)
 		return
 	}
-	d := dashboardData{Categories: len(cats), Users: total, Active: active,
+	d := dashboardData{Channels: counts.TV, Enabled: counts.EnabledTV, Radio: counts.Radio,
+		Categories: len(cats), Users: total, Active: active,
 		Listeners: h.listeners.Status(), PortalURL: PortalURL(st, r),
 		Activity: h.activity.Snapshot(), Window: int(activity.OnlineWindow / time.Minute)}
 	if us := h.updater.Status(); us.Available() {
 		d.Update = us.Latest()
-	}
-	for _, c := range chs {
-		switch {
-		case c.IsRadio():
-			d.Radio++
-		case c.Enabled:
-			d.Channels++
-			d.Enabled++
-		default:
-			d.Channels++
-		}
 	}
 	h.render(w, r, "dashboard", page{Title: "Dashboard", Nav: "dashboard", Session: &sess, Data: d})
 }
