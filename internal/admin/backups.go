@@ -84,11 +84,14 @@ func (h *Handler) backupsLocation(w http.ResponseWriter, r *http.Request, sess s
 			l.Port = -1 // reported by Validate
 		}
 	}
-	// Stored secrets are never sent to the browser: empty fields keep them.
-	if l.Password == "" && r.FormValue("clear_password") != "on" {
+	// Stored secrets are never sent to the browser: empty fields keep them,
+	// but only for the same server. Otherwise changing the host would send
+	// the stored password to whatever server was entered.
+	same := l.Host == old.Host && l.Port == old.Port && l.Protocol == old.Protocol
+	if same && l.Password == "" && r.FormValue("clear_password") != "on" {
 		l.Password = old.Password
 	}
-	if strings.TrimSpace(l.PrivateKey) == "" && r.FormValue("clear_key") != "on" {
+	if same && strings.TrimSpace(l.PrivateKey) == "" && r.FormValue("clear_key") != "on" {
 		l.PrivateKey = old.PrivateKey
 	}
 	// Another server has another host key.

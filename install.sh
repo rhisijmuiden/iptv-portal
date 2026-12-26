@@ -171,7 +171,7 @@ download() {
     (cd "$tmp" && grep " ${file}\$" checksums.txt | sha256sum -c --quiet -) ||
       die "checksum of the download does not match"
   else
-    warn "no checksums.txt in the release, skipping verification"
+    die "no checksums.txt in the release, so the download cannot be verified"
   fi
   tar -xzf "${tmp}/${file}" -C "$tmp" iptv-portal
 }
@@ -197,6 +197,18 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+# New files (database, backups) are not readable for other users.
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target

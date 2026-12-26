@@ -44,8 +44,13 @@ type Handler struct {
 	pinLimiter *web.Limiter
 	// authLimiter slows down password guessing on the player endpoints.
 	authLimiter *web.Limiter
-	guide       *epg.Guide
-	activity    *activity.Tracker
+	// macLimiter counts unknown MAC addresses on the Stalker portal for
+	// all clients together. A MAC address is the only credential there and
+	// MAG boxes share one vendor prefix, so guessing from many addresses
+	// must be slowed down as a whole.
+	macLimiter *web.Limiter
+	guide      *epg.Guide
+	activity   *activity.Tracker
 	// vod serves On Demand; nil turns it off.
 	vod *media.Catalog
 	// nowPlaying reads what radio stations play; logos serves their logos.
@@ -69,7 +74,7 @@ func New(st *store.Store, guide *epg.Guide, tracker *activity.Tracker, vod *medi
 	h := &Handler{store: st, log: log, mux: http.NewServeMux(), guide: guide, activity: tracker, vod: vod,
 		nowPlaying: nowplaying.New(), logos: logos.New(), streams: newStreamTokens(),
 		limiter: web.NewLimiter(20, 15*time.Minute), authLimiter: web.NewLimiter(30, 15*time.Minute),
-		pinLimiter: web.NewLimiter(5, 15*time.Minute)}
+		pinLimiter: web.NewLimiter(5, 15*time.Minute), macLimiter: web.NewLimiter(unknownMACLimit, 15*time.Minute)}
 	if err := h.parseTemplates(); err != nil {
 		return nil, err
 	}

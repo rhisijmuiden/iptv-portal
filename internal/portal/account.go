@@ -124,7 +124,7 @@ func (h *Handler) renderAccount(w http.ResponseWriter, r *http.Request, name str
 	lang := h.language(r, st)
 	p.PortalName = st.PortalName
 	p.Base = web.BaseURL(st.PublicURL, r)
-	p.MailOn = st.Mail.Configured()
+	p.MailOn = resetMailOn(st)
 	p.StalkerOn = st.StalkerPortal
 	p.WebPlayer = st.WebPlayer
 	if p.Flash == "" {
@@ -424,6 +424,13 @@ func (h *Handler) notifyPasswordChanged(r *http.Request, u store.User) {
 
 // ---- forgotten password ----
 
+// resetMailOn reports whether password reset links can be emailed. That
+// needs a mail server and the public URL: the link is never built from the
+// request's Host header, which the requester controls.
+func resetMailOn(st store.Settings) bool {
+	return st.Mail.Configured() && st.PublicURL != ""
+}
+
 func (h *Handler) forgotForm(w http.ResponseWriter, r *http.Request) {
 	h.renderAccount(w, r, "forgot", http.StatusOK, accountPage{Title: "Forgot your password?"})
 }
@@ -437,7 +444,7 @@ func (h *Handler) forgotSend(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, err)
 		return
 	}
-	if !st.Mail.Configured() {
+	if !resetMailOn(st) {
 		h.renderAccount(w, r, "forgot", http.StatusOK, p)
 		return
 	}
@@ -460,7 +467,9 @@ func (h *Handler) forgotSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lang := h.language(r, st)
-	base := web.BaseURL(st.PublicURL, r)
+	// Never the Host header: anyone can set it, and a reset link that
+	// points at their server hands them the token.
+	base := strings.TrimRight(st.PublicURL, "/")
 	for _, rs := range resets {
 		msg := mail.PasswordResetMessage(lang, rs.User.Email, st.PortalName, rs.User.Username,
 			base+"/account/reset/"+rs.Token, store.PasswordResetTTL)

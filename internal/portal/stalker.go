@@ -150,6 +150,14 @@ type stalkerRequest struct {
 	mac    string
 }
 
+// unknownMACLimit is how many requests with an unregistered MAC address
+// the Stalker portal answers per 15 minutes, from all clients together.
+// Registered devices are not affected when it is reached.
+const unknownMACLimit = 300
+
+// macLimiterKey is the single key of Handler.macLimiter.
+const macLimiterKey = "unknown-mac"
+
 func (h *Handler) stalkerAPI(w http.ResponseWriter, r *http.Request) {
 	st, ok := h.stalkerOn(w, r)
 	if !ok {
@@ -173,14 +181,27 @@ func (h *Handler) stalkerAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mac := stalkerMAC(r)
+	// Logging in with a username and password links a new box; it needs
+	// the password, so the limit on unknown MAC addresses below does not
+	// apply and cannot be used to keep new boxes out.
 	if typ == "stb" && action == "do_auth" {
 		h.stalkerLogin(w, r, mac)
+		return
+	}
+	// Once too many unknown MAC addresses came in, addresses that sent one
+	// recently get no more answers, not even for a MAC that does exist:
+	// otherwise a lucky guess would still get through. Registered boxes
+	// never fail, so they keep working.
+	if !h.macLimiter.Allow(macLimiterKey) && h.authLimiter.Failed(ip) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		stalkerJSON(w, map[string]any{"error": "too many failed logins, try again later"})
 		return
 	}
 	dev, u, err := h.store.AuthenticateDevice(r.Context(), mac)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		h.authLimiter.Fail(ip)
+		h.macLimiter.Fail(macLimiterKey)
 		if typ == "stb" && action == "get_profile" {
 			// Status 2 makes the player ask for a login, which links the
 			// device to that account (do_auth).

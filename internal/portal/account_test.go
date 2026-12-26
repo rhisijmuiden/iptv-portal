@@ -251,6 +251,16 @@ func TestForgotPassword(t *testing.T) {
 	if err := f.store.SaveSettings(ctx, st); err != nil {
 		t.Fatal(err)
 	}
+	// Without a public URL no reset link is sent: it would have to be
+	// built from the Host header, which the requester controls.
+	if _, _, body := b.do("GET", "/account/forgot", nil); !strings.Contains(body, "This portal cannot send email") {
+		t.Errorf("forgot without public URL:\n%s", body)
+	}
+	const public = "https://tv.example.com"
+	st.PublicURL = public + "/"
+	if err := f.store.SaveSettings(ctx, st); err != nil {
+		t.Fatal(err)
+	}
 	u, _ := f.store.AuthenticateUser(ctx, "jan", "secret1")
 	if err := f.store.SetUserEmail(ctx, u.ID, "jan@example.org"); err != nil {
 		t.Fatal(err)
@@ -268,7 +278,7 @@ func TestForgotPassword(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no reset email sent")
 	}
-	m := regexp.MustCompile(regexp.QuoteMeta(f.srv.URL) + `/account/reset/([0-9a-f]+)`).FindStringSubmatch(msg)
+	m := regexp.MustCompile(regexp.QuoteMeta(public) + `/account/reset/([0-9a-f]+)`).FindStringSubmatch(msg)
 	if m == nil || !strings.Contains(msg, "Reset your password") {
 		t.Fatalf("reset email:\n%s", msg)
 	}
