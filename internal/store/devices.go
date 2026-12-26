@@ -124,7 +124,7 @@ func (s *Store) AuthenticateDevice(ctx context.Context, mac string) (Device, Use
 	if err != nil {
 		return Device{}, User{}, ErrNotFound
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, name, mac, created_at FROM user_devices WHERE mac = ? LIMIT 2`, mac)
+	rows, err := s.query(ctx, `SELECT id, user_id, name, mac, created_at FROM user_devices WHERE mac = ? LIMIT 2`, mac)
 	if err != nil {
 		return Device{}, User{}, err
 	}

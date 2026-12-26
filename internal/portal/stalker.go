@@ -53,7 +53,7 @@ const stalkerSecretKey = "stalker_link_secret"
 func (h *Handler) stalkerRoutes() {
 	for _, p := range []string{"/portal.php", "/server/load.php", "/c/portal.php", "/c/server/load.php",
 		"/stalker_portal/portal.php", "/stalker_portal/server/load.php", "/stalker_portal/c/portal.php"} {
-		h.mux.HandleFunc(p, h.stalkerAPI)
+		h.mux.Handle(p, web.Gzip(http.HandlerFunc(h.stalkerAPI)))
 	}
 	for _, p := range []string{"/c/", "/stalker_portal/c/"} {
 		h.mux.HandleFunc("GET "+p+"{$}", h.stalkerIndex)

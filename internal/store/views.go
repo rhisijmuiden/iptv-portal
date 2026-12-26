@@ -35,7 +35,7 @@ func (v View) Duration() time.Duration { return v.EndedAt.Sub(v.StartedAt) }
 
 // StartView stores a new view and returns its id.
 func (s *Store) StartView(ctx context.Context, v View) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.exec(ctx,
 		`INSERT INTO views(user_id, username, channel_id, channel, kind, ip, user_agent, started_at, ended_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.UserID, v.Username, nullID(v.ChannelID), v.Channel, v.Kind, v.IP, v.UserAgent,
@@ -48,7 +48,7 @@ func (s *Store) StartView(ctx context.Context, v View) (int64, error) {
 
 // SetViewEnd moves the end of a view.
 func (s *Store) SetViewEnd(ctx context.Context, id int64, end time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE views SET ended_at = ? WHERE id = ?`, end.Unix(), id)
+	_, err := s.exec(ctx, `UPDATE views SET ended_at = ? WHERE id = ?`, end.Unix(), id)
 	return err
 }
 
@@ -102,6 +102,7 @@ func (s *Store) SetViewRetention(ctx context.Context, days int) error {
 	if days < 0 || days > MaxViewRetention {
 		return fmt.Errorf("days to keep statistics must be between 1 and %d, or 0 to keep them forever", MaxViewRetention)
 	}
+	defer s.settings.forget()
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO settings(key, value) VALUES(?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, keyViewRetention, strconv.Itoa(days))

@@ -257,7 +257,7 @@ func scanUser(sc interface{ Scan(...any) error }) (User, error) {
 }
 
 func (s *Store) fillUserPackages(ctx context.Context, u *User) error {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.query(ctx,
 		`SELECT p.id, p.name, p.max_connections FROM user_packages up JOIN packages p ON p.id = up.package_id
 		 WHERE up.user_id = ? ORDER BY p.name`, u.ID)
 	if err != nil {
@@ -420,7 +420,7 @@ var ErrUserInactive = errors.New("account is disabled or expired")
 // every request, so successful checks are cached for a few minutes to avoid
 // running bcrypt on each channel switch.
 func (s *Store) AuthenticateUser(ctx context.Context, username, password string) (User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, userSelect+` WHERE u.username = ?`, username))
+	u, err := scanUser(s.queryRow(ctx, userSelect+` WHERE u.username = ?`, username))
 	if errors.Is(err, sql.ErrNoRows) {
 		bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
 		return User{}, ErrInvalidLogin
@@ -446,10 +446,14 @@ func (s *Store) AuthenticateUser(ctx context.Context, username, password string)
 	}
 	// Record activity at most once a minute per user.
 	if u.LastSeenAt == nil || time.Since(*u.LastSeenAt) > time.Minute {
-		s.db.ExecContext(ctx, `UPDATE users SET last_seen_at = ? WHERE id = ?`, time.Now().UTC(), u.ID)
+		s.exec(ctx, `UPDATE users SET last_seen_at = ? WHERE id = ?`, time.Now().UTC(), u.ID)
 	}
 	return u, nil
 }
+
+// userChannelOrder is the order players get channels in. The id breaks
+// ties, so a filtered list keeps the order of the full list.
+const userChannelOrder = `ORDER BY COALESCE(c.sort_order, 1e9), c.name, ch.sort_order, ch.name, ch.id`
 
 // UserChannels returns the enabled channels a user can watch.
 func (s *Store) UserChannels(ctx context.Context, userID int64) ([]Channel, error) {
@@ -458,7 +462,7 @@ func (s *Store) UserChannels(ctx context.Context, userID int64) ([]Channel, erro
 		        WHERE up.user_id = ? AND p.all_channels = 1)
 		OR ch.category_id IN (SELECT pc.category_id FROM user_packages up
 		        JOIN package_categories pc ON pc.package_id = up.package_id WHERE up.user_id = ?))
-		ORDER BY COALESCE(c.sort_order, 1e9), c.name, ch.sort_order, ch.name`
+		` + userChannelOrder
 	rows, err := s.db.QueryContext(ctx, q, userID, userID)
 	if err != nil {
 		return nil, err

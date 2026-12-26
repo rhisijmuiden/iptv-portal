@@ -425,9 +425,14 @@ type PlayerView struct {
 // Listed returns the channels a player gets, the favourites first; each
 // channel once.
 func (v PlayerView) Listed() []Channel {
-	out := slices.Clone(v.Favourites)
+	out := make([]Channel, 0, len(v.Favourites)+len(v.Channels))
+	out = append(out, v.Favourites...)
+	fav := make(map[int64]bool, len(v.Favourites))
+	for _, c := range v.Favourites {
+		fav[c.ID] = true
+	}
 	for _, c := range v.Channels {
-		if !slices.ContainsFunc(v.Favourites, func(f Channel) bool { return f.ID == c.ID }) {
+		if !fav[c.ID] {
 			out = append(out, c)
 		}
 	}

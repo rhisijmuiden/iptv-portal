@@ -553,3 +553,19 @@ func (s *Store) AddCategoriesToPackages(ctx context.Context, packageIDs []int64,
 		return nil
 	})
 }
+
+// ChannelCounts are the numbers on the admin dashboard.
+type ChannelCounts struct {
+	TV        int // TV channels
+	EnabledTV int // enabled TV channels
+	Radio     int // radio stations
+}
+
+// CountChannels counts the channels without reading them all.
+func (s *Store) CountChannels(ctx context.Context) (ChannelCounts, error) {
+	var c ChannelCounts
+	err := s.db.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(kind <> ?), 0), COALESCE(SUM(kind <> ? AND enabled = 1), 0), COALESCE(SUM(kind = ?), 0)
+		FROM channels`, KindRadio, KindRadio, KindRadio).Scan(&c.TV, &c.EnabledTV, &c.Radio)
+	return c, err
+}

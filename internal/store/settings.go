@@ -158,9 +158,10 @@ const (
 	keyServiceToken   = "service_token"
 )
 
-// Settings returns the current settings, falling back to defaults.
-func (s *Store) Settings(ctx context.Context) (Settings, error) {
-	out := DefaultSettings
+// readSettings reads the settings from the database, falling back to
+// defaults.
+func (s *Store) readSettings(ctx context.Context) (Settings, error) {
+	out := DefaultSettings.clone()
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
 	if err != nil {
 		return out, err
@@ -406,6 +407,7 @@ func (s *Store) SaveSettings(ctx context.Context, st Settings) error {
 		keyTrustedProxies: strings.Join(st.TrustedProxies, "\n"),
 		keyServiceToken:   st.ServiceToken,
 	}
+	defer s.settings.forget()
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		for k, v := range values {
 			if _, err := tx.ExecContext(ctx,

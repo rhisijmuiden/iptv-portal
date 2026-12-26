@@ -84,9 +84,11 @@ func New(st *store.Store, guide *epg.Guide, tracker *activity.Tracker, vod *medi
 	h.mux.HandleFunc("GET /language", h.setLanguage)
 	h.mux.HandleFunc("GET /invite/{token}", h.inviteForm)
 	h.mux.HandleFunc("POST /invite/{token}", h.inviteRedeem)
-	h.mux.HandleFunc("/player_api.php", h.playerAPI)
-	h.mux.HandleFunc("/get.php", h.getPlaylist)
-	h.mux.HandleFunc("/xmltv.php", h.xmltv)
+	// Channel lists, playlists and guides are large: compressed for
+	// players that accept it.
+	h.mux.Handle("/player_api.php", web.Gzip(http.HandlerFunc(h.playerAPI)))
+	h.mux.Handle("/get.php", web.Gzip(http.HandlerFunc(h.getPlaylist)))
+	h.mux.Handle("/xmltv.php", web.Gzip(http.HandlerFunc(h.xmltv)))
 	h.mux.HandleFunc("GET /live/{user}/{pass}/{file}", h.liveRedirect)
 	h.mux.HandleFunc("GET /movie/{user}/{pass}/{file}", h.vodPlay(media.Movie))
 	h.mux.HandleFunc("GET /series/{user}/{pass}/{file}", h.vodPlay(media.Episode))
