@@ -184,3 +184,31 @@ func TestCountChannels(t *testing.T) {
 		t.Fatalf("got %+v %v", c, err)
 	}
 }
+
+// TestSettingsSeeOtherProcesses checks that a change written by another
+// connection (the CLI) is seen without a restart.
+func TestSettingsSeeOtherProcesses(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	server, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if st, _ := server.Settings(ctx); st.PortalName != DefaultSettings.PortalName {
+		t.Fatalf("name %q", st.PortalName)
+	}
+	cli, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := cli.Settings(ctx)
+	st.PortalName = "From the CLI"
+	if err := cli.SaveSettings(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	cli.Close()
+	if st, _ := server.Settings(ctx); st.PortalName != "From the CLI" {
+		t.Fatalf("server still sees %q", st.PortalName)
+	}
+}

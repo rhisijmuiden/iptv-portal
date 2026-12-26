@@ -41,9 +41,8 @@ func Open(dataDir string) (*Store, error) {
 	}
 	dsn := "file:" + filepath.Join(dataDir, dbFile) +
 		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)" +
-		// NORMAL is safe with WAL (no corruption on power loss) and saves a
-		// disk sync on every write; temp tables and sorts stay in memory.
-		"&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_time_format=sqlite"
+		// Temp tables and sorts stay in memory.
+		"&_pragma=temp_store(MEMORY)&_time_format=sqlite"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -329,8 +328,9 @@ var migrations = []string{
 }
 
 // playerTables are the tables that decide which channels a player gets
-// and in which order.
-var playerTables = []string{"channels", "categories", "packages", "package_categories", "user_packages",
+// and in which order, plus settings: the settings cache uses the same
+// counter, so changes made by another process (the CLI) are seen too.
+var playerTables = []string{"settings", "channels", "categories", "packages", "package_categories", "user_packages",
 	"user_preferences", "user_favourites", "user_categories", "user_locked_media"}
 
 func playerVersionMigration() string {

@@ -7,28 +7,30 @@ import (
 )
 
 // settingsCache keeps the settings in memory: nearly every request reads
-// them, and they only change through the methods of Store, which call
-// forget.
+// them. The methods of Store that write them call forget; changes from
+// another process (the CLI) raise player_version, which is checked on
+// every read.
 type settingsCache struct {
-	mu    sync.Mutex
-	gen   uint64 // raised by forget
-	valid bool
-	value Settings
+	mu      sync.Mutex
+	gen     uint64 // raised by forget
+	valid   bool
+	version int64 // player_version the value was read at
+	value   Settings
 }
 
-func (c *settingsCache) get() (Settings, uint64, bool) {
+func (c *settingsCache) get(version int64) (Settings, uint64, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.value, c.gen, c.valid
+	return c.value, c.gen, c.valid && c.version == version
 }
 
-// put stores what was read at generation gen, unless forget was called
-// since.
-func (c *settingsCache) put(st Settings, gen uint64) {
+// put stores what was read at generation gen and version, unless forget
+// was called since.
+func (c *settingsCache) put(st Settings, gen uint64, version int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.gen == gen {
-		c.value, c.valid = st, true
+		c.value, c.valid, c.version = st, true, version
 	}
 }
 
@@ -50,14 +52,18 @@ func (st Settings) clone() Settings {
 
 // Settings returns the current settings, falling back to defaults.
 func (s *Store) Settings(ctx context.Context) (Settings, error) {
-	st, gen, ok := s.settings.get()
+	version, err := s.playerVersion(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	st, gen, ok := s.settings.get(version)
 	if ok {
 		return st.clone(), nil
 	}
-	st, err := s.readSettings(ctx)
+	st, err = s.readSettings(ctx)
 	if err != nil {
 		return st, err
 	}
-	s.settings.put(st.clone(), gen)
+	s.settings.put(st.clone(), gen, version)
 	return st, nil
 }
