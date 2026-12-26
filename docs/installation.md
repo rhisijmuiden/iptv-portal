@@ -2,6 +2,7 @@
 
 IPTV Portal is a single program with no dependencies. It runs on any 64-bit Linux system with systemd (amd64 or arm64): a bare Debian 13 on dedicated hardware, a VM, a VPS or a container, or Proxmox VE.
 
+- [Appliance install ISO](#appliance-install-iso)
 - [Debian 13: hardware, VM or container](#debian-13-hardware-vm-or-container)
 - [Proxmox CT template](#proxmox-ct-template)
 - [Proxmox LXC container](#proxmox-lxc-container)
@@ -9,6 +10,51 @@ IPTV Portal is a single program with no dependencies. It runs on any 64-bit Linu
 - [Updating](#updating)
 - [Uninstalling](#uninstalling)
 - [Troubleshooting](#troubleshooting)
+
+## Appliance install ISO
+
+The quickest way onto dedicated hardware or a VM: an install ISO with Debian 13 and IPTV Portal on it, which installs a ready-to-use appliance. Every release has it:
+
+```
+https://github.com/rhisijmuiden/iptv-portal/releases/latest/download/iptv-portal-debian-13-amd64.iso
+```
+
+Check it against `checksums.txt` of the same release (`sha256sum -c --ignore-missing checksums.txt`). Write it to a USB stick (`dd if=iptv-portal-debian-13-amd64.iso of=/dev/sdX bs=4M conv=fsync`, or balenaEtcher / Rufus in DD mode), or attach it to a VM as its CD drive. On Proxmox VE: upload it under *Storage → ISO Images* (or *Download from URL*) and create a VM with Debian as guest OS, 1 GB of memory and a disk of 8 GB or more. It boots on BIOS and UEFI (Secure Boot included) machines, amd64 only.
+
+The boot menu offers:
+
+- **Install IPTV Portal appliance** (default): installs on the first disk without questions, except one: *Write the changes to disks?* Answer *Yes* to erase that disk. When that disk holds LVM or software RAID (a Proxmox host, for example), the installer first asks whether to remove it; that question acts right away, so answer *No* when you are on the wrong machine. The installer needs a network with DHCP; it installs the newest Debian packages and security updates during the install.
+- **Advanced install**: the same appliance, but you choose the disk and the partitioning (for example LVM or encryption), and you can set the network up by hand when there is no DHCP.
+- **Rescue mode**: Debian's rescue system, to repair an installed system.
+
+After the install the machine reboots into the new system. Its console shows everything needed to log in:
+
+```
+IPTV Portal
+  Admin panel:        http://192.168.1.50:8080/
+  Username:           admin
+  One-time password:  ...
+  (change it after your first login)
+
+Console and SSH login (sudo)
+  Username:           iptv
+  One-time password:  ...
+  (you choose a new password at the first login)
+```
+
+Both passwords are random and made on that machine. Each disappears from the console once it has been changed. The system account `iptv` has `sudo`; root has no password and cannot log in directly. SSH is on (port 22).
+
+When the portal can be reached from the internet, use an SSH key instead of the password: add your key with `ssh-copy-id iptv@<address>`, then set `PasswordAuthentication no` in `/etc/ssh/sshd_config.d/local.conf` and run `sudo systemctl restart ssh`.
+
+What the appliance is:
+
+- A minimal Debian 13: SSH, `sudo`, `curl`, `qemu-guest-agent` (for Proxmox and other KVM hosts), no desktop. Hostname `iptv-portal`, time zone UTC, English with a US keyboard. Change these with `sudo hostnamectl set-hostname`, `sudo timedatectl set-timezone Europe/Amsterdam`, `sudo dpkg-reconfigure keyboard-configuration`.
+- Security updates install automatically every day (`unattended-upgrades`). IPTV Portal updates itself from the admin panel (*Info*), like any other install.
+- The admin panel listens on port 8080 and the portal for TV boxes on port 80. Change them, and the public URL, in the admin panel; see [Behind a reverse proxy](#behind-a-reverse-proxy).
+- A static IP address: edit `/etc/network/interfaces` (replace `dhcp` with `static` and add `address 192.168.1.50/24` and `gateway 192.168.1.1`), add the DNS server to `/etc/resolv.conf` and run `sudo systemctl restart networking`.
+- The install log of IPTV Portal is `/var/log/iptv-portal-appliance.log`.
+
+The ISO is the official Debian 13 netinst ISO with a different boot menu, answers for the installer and IPTV Portal added; nothing else of Debian is changed. It is built by `scripts/build-iso.sh` (the Debian ISO is checked against Debian's signed checksums) from the files in `iso/`, and CI installs every build in QEMU and logs in with both one-time passwords (`scripts/test-iso.sh`).
 
 ## Debian 13: hardware, VM or container
 
