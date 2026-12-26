@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, so a newly published Go vulnerability shows up even when
+  # nothing is merged.
+  schedule:
+    - cron: '17 5 * * 1'
 
 permissions:
   contents: read
@@ -12,8 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Check formatting
@@ -23,13 +27,27 @@ jobs:
       - name: Check shell scripts
         run: shellcheck install.sh ct/iptv-portal.sh install/iptv-portal-install.sh scripts/*.sh
 
+  # Checks the Go toolchain and every module the binary links against
+  # against the Go vulnerability database. Only vulnerabilities in code
+  # that is actually called fail the job.
+  vulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   # Builds the Proxmox CT template and boots it, and runs install.sh on a
   # bare Debian 13, both as systemd-nspawn containers.
   ct-template:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Build

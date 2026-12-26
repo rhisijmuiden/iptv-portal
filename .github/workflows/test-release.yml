@@ -25,7 +25,7 @@ jobs:
       version: ${{ steps.next.outputs.version }}
       ref: ${{ steps.next.outputs.ref }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - id: next
