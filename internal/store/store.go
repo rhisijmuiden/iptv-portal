@@ -48,6 +48,13 @@ func Open(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// The database holds password hashes and the passwords of the mail,
+	// backup and media servers: only the service may read it. Older
+	// installs created it world-readable. Best effort: a missing file or
+	// one owned by another user is left alone.
+	for _, f := range []string{dbFile, dbFile + "-wal", dbFile + "-shm"} {
+		os.Chmod(filepath.Join(dataDir, f), 0o600)
+	}
 	return s, nil
 }
 

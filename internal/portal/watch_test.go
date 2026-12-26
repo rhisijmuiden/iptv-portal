@@ -350,3 +350,26 @@ func TestWatchParentalLock(t *testing.T) {
 		t.Errorf("locked channel plays: %d", code)
 	}
 }
+
+func TestStreamTokenLocal(t *testing.T) {
+	s := newStreamTokens()
+	for target, want := range map[string]bool{
+		"http://127.0.0.1:9981/stream/1": true,
+		"http://localhost/live.m3u8":     true,
+		"http://192.168.1.5/live.m3u8":   false,
+		"https://tv.example.com/a.m3u8":  false,
+	} {
+		addr := s.address(1, target, nil)
+		tok, err := s.open(strings.TrimPrefix(addr, "/account/stream/"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tok.Local != want {
+			t.Errorf("%s: Local = %v, want %v", target, tok.Local, want)
+		}
+	}
+	if safeStreamType("text/html; charset=utf-8") != "application/octet-stream" ||
+		safeStreamType("video/mp2t") != "video/mp2t" || safeStreamType("audio/mpeg") != "audio/mpeg" {
+		t.Error("safeStreamType")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,53 +35,105 @@ func Static() http.Handler {
 }
 
 // Limiter counts failed attempts per client address within a time window.
+//
+// Reset clears the count after a successful attempt, so a user who mistyped
+// a few times is not held back. A second count is never cleared by Reset
+// and allows hardFactor times as many failures: without it, anyone with one
+// working login could alternate it with guesses at other accounts and never
+// be stopped.
 type Limiter struct {
-	mu       sync.Mutex
-	max      int
-	window   time.Duration
-	failures map[string][]time.Time
+	mu        sync.Mutex
+	max       int
+	window    time.Duration
+	failures  map[string][]time.Time
+	total     map[string][]time.Time
+	lastSweep time.Time
 }
+
+// hardFactor is how many times max failures an address may make within the
+// window in total, successful attempts in between or not.
+const hardFactor = 5
 
 // NewLimiter allows max failures per address within window.
 func NewLimiter(max int, window time.Duration) *Limiter {
-	return &Limiter{max: max, window: window, failures: map[string][]time.Time{}}
+	return &Limiter{max: max, window: window, failures: map[string][]time.Time{}, total: map[string][]time.Time{}}
 }
 
-func (l *Limiter) recent(ip string) []time.Time {
-	cutoff := time.Now().Add(-l.window)
+// limiterKey groups IPv6 addresses by their /64, the block one subscriber
+// usually gets, so rotating through it does not give fresh attempts. Other
+// keys are used as they are.
+func limiterKey(key string) string {
+	ip := net.ParseIP(key)
+	if ip == nil || ip.To4() != nil {
+		return key
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
+func recent(m map[string][]time.Time, key string, cutoff time.Time) []time.Time {
 	var keep []time.Time
-	for _, t := range l.failures[ip] {
+	for _, t := range m[key] {
 		if t.After(cutoff) {
 			keep = append(keep, t)
 		}
 	}
 	if len(keep) == 0 {
-		delete(l.failures, ip)
+		delete(m, key)
 	} else {
-		l.failures[ip] = keep
+		m[key] = keep
 	}
 	return keep
+}
+
+// sweep drops expired entries now and then, so addresses that failed once
+// and never came back do not pile up in memory.
+func (l *Limiter) sweep(now time.Time) {
+	if now.Sub(l.lastSweep) < l.window {
+		return
+	}
+	l.lastSweep = now
+	cutoff := now.Add(-l.window)
+	for _, m := range []map[string][]time.Time{l.failures, l.total} {
+		for k := range m {
+			recent(m, k, cutoff)
+		}
+	}
 }
 
 // Allow reports whether ip may make another attempt.
 func (l *Limiter) Allow(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.recent(ip)) < l.max
+	now := time.Now()
+	l.sweep(now)
+	key, cutoff := limiterKey(ip), now.Add(-l.window)
+	return len(recent(l.failures, key, cutoff)) < l.max && len(recent(l.total, key, cutoff)) < l.max*hardFactor
 }
 
 // Fail records a failed attempt.
 func (l *Limiter) Fail(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.failures[ip] = append(l.recent(ip), time.Now())
+	now := time.Now()
+	key, cutoff := limiterKey(ip), now.Add(-l.window)
+	l.failures[key] = append(recent(l.failures, key, cutoff), now)
+	l.total[key] = append(recent(l.total, key, cutoff), now)
 }
 
-// Reset clears the failures of ip after a successful attempt.
+// Failed reports whether ip failed at all within the window, successful
+// attempts in between or not.
+func (l *Limiter) Failed(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(recent(l.total, limiterKey(ip), time.Now().Add(-l.window))) > 0
+}
+
+// Reset clears the failures of ip after a successful attempt. The total
+// count stays, see Limiter.
 func (l *Limiter) Reset(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.failures, ip)
+	delete(l.failures, limiterKey(ip))
 }
 
 // trustedProxies holds the configured reverse proxy addresses; nil (the
@@ -221,8 +274,20 @@ func Sentence(s string) string {
 
 // IsLocalPath reports whether p is a path on this server ("/users?q=x"),
 // so redirecting to it cannot send the visitor to another site.
+//
+// Control characters are refused because browsers drop tabs and line
+// breaks from a Location header: "/\t/evil.com" would become "//evil.com".
 func IsLocalPath(p string) bool {
-	return strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.Contains(p, `\`)
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.Contains(p, `\`) {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return false
+		}
+	}
+	u, err := url.Parse(p)
+	return err == nil && u.Scheme == "" && u.Host == ""
 }
 
 // LocalPath returns p when it is a local path, otherwise "/".

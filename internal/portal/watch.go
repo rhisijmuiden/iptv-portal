@@ -21,6 +21,7 @@ import (
 
 	"github.com/rhisijmuiden/iptv-portal/internal/i18n"
 	"github.com/rhisijmuiden/iptv-portal/internal/media"
+	"github.com/rhisijmuiden/iptv-portal/internal/netguard"
 	"github.com/rhisijmuiden/iptv-portal/internal/store"
 	"github.com/rhisijmuiden/iptv-portal/internal/web"
 )
@@ -514,7 +515,10 @@ type streamToken struct {
 	Target string     `json:"t"`
 	Auth   url.Values `json:"a,omitempty"` // added to addresses on the same server
 	Host   string     `json:"h,omitempty"` // the server Auth belongs to
-	Expiry int64      `json:"e"`
+	// Local is set when the channel itself is on this machine; only then
+	// may playlists and redirects lead to loopback addresses.
+	Local  bool  `json:"l,omitempty"`
+	Expiry int64 `json:"e"`
 }
 
 func (s *streamTokens) seal(t streamToken) string {
@@ -544,23 +548,50 @@ func (s *streamTokens) open(token string) (streamToken, error) {
 // address is the portal address that passes target on to user.
 func (s *streamTokens) address(user int64, target string, auth url.Values) string {
 	t := streamToken{User: user, Target: target}
-	if len(auth) > 0 {
-		if u, err := url.Parse(target); err == nil {
+	if u, err := url.Parse(target); err == nil {
+		t.Local = netguard.IsLoopbackHost(u.Hostname())
+		if len(auth) > 0 {
 			t.Auth, t.Host = auth, u.Host
 		}
 	}
 	return "/account/stream/" + s.seal(t)
 }
 
-// streamClient fetches passed-on streams. It has no overall timeout:
-// radio streams never end. Connecting and the first answer do get one.
-var streamClient = func() *http.Client {
+// newStreamClient makes a client for passed-on streams. It has no overall
+// timeout: radio streams never end. Connecting and the first answer do get
+// one. Playlists and redirects come from the stream's server, so the client
+// refuses metadata, link-local and (unless allowLoopback) loopback
+// addresses: a stream server must not be able to make the portal fetch
+// those and hand the answer to the viewer.
+func newStreamClient(allowLoopback bool) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second,
+		Control: netguard.Control(allowLoopback)}).DialContext
 	tr.TLSHandshakeTimeout = 10 * time.Second
 	tr.ResponseHeaderTimeout = 20 * time.Second
 	return &http.Client{Transport: tr}
-}()
+}
+
+var (
+	streamClient      = newStreamClient(false)
+	localStreamClient = newStreamClient(true)
+)
+
+// streamTypes are the content types passed on as they are; anything else
+// is sent as application/octet-stream, so a stream server cannot serve a
+// page that runs in the portal's origin.
+var streamTypes = []string{"video/", "audio/", "application/vnd.apple.mpegurl", "application/x-mpegurl",
+	"application/dash+xml", "application/octet-stream", "application/mp4", "text/vtt"}
+
+func safeStreamType(ct string) string {
+	l := strings.ToLower(strings.TrimSpace(ct))
+	for _, p := range streamTypes {
+		if strings.HasPrefix(l, p) {
+			return ct
+		}
+	}
+	return "application/octet-stream"
+}
 
 // watchStream passes a stream on to the browser: HLS playlists with their
 // addresses rewritten to go through the portal too, anything else as it
@@ -581,7 +612,11 @@ func (h *Handler) watchStream(w http.ResponseWriter, r *http.Request, sess store
 			req.Header.Set(k, v)
 		}
 	}
-	resp, err := streamClient.Do(req)
+	client := streamClient
+	if t.Local {
+		client = localStreamClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
@@ -595,6 +630,7 @@ func (h *Handler) watchStream(w http.ResponseWriter, r *http.Request, sess store
 	}
 	defer resp.Body.Close()
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "sandbox")
 	if resp.StatusCode >= 400 {
 		w.WriteHeader(resp.StatusCode)
 		return
@@ -607,7 +643,7 @@ func (h *Handler) watchStream(w http.ResponseWriter, r *http.Request, sess store
 			return
 		}
 		out := rewritePlaylist(b, resp.Request.URL, func(abs *url.URL) string {
-			nt := streamToken{User: t.User, Auth: t.Auth, Host: t.Host}
+			nt := streamToken{User: t.User, Auth: t.Auth, Host: t.Host, Local: t.Local}
 			if len(t.Auth) > 0 && abs.Host == t.Host {
 				q := abs.Query()
 				for k, v := range t.Auth {
@@ -624,10 +660,13 @@ func (h *Handler) watchStream(w http.ResponseWriter, r *http.Request, sess store
 		w.Write(out)
 		return
 	}
-	for _, k := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
+	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
 		if v := resp.Header.Get(k); v != "" {
 			w.Header().Set(k, v)
 		}
+	}
+	if v := resp.Header.Get("Content-Type"); v != "" {
+		w.Header().Set("Content-Type", safeStreamType(v))
 	}
 	w.WriteHeader(resp.StatusCode)
 	done := h.activity.Proxy.Start()

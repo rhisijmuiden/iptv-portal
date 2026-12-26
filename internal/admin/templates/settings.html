@@ -12,7 +12,7 @@
     <label>{{t "Portal name"}} <input name="portal_name" value="{{.Data.PortalName}}" required></label>
     <label>{{t "Public URL"}}
       <input type="url" name="public_url" value="{{.Data.PublicURL}}" placeholder="https://tv.example.com">
-      <small>{{th `The address users reach the portal on, without a trailing <code>/</code>. Behind a reverse proxy, enter the proxy address here (for example with https). Leave empty to use the server address and the portal port.`}}</small>
+      <small>{{th `The address users reach the portal on, without a trailing <code>/</code>. Behind a reverse proxy, enter the proxy address here (for example with https). Leave empty to use the server address and the portal port. Password reset emails are only sent when this is set, so a forged address cannot end up in them.`}}</small>
     </label>
     <label>{{t "Default language"}}
       <select name="language">{{range languages}}<option value="{{.Code}}"{{if eq .Code $.Data.Language}} selected{{end}}>{{.Name}}</option>{{end}}</select>
